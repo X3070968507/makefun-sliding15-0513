@@ -68,10 +68,13 @@ for _t in range(1, 16):
             G1[_t] = _gi
             S1[_t] = 4 * _g.index(TT[_t])
 
-# Byte-translation tables that split a nibble-packed byte string into its
-# high and low nibbles, so a table can be unpacked with C-speed slices.
-HI = bytes(b >> 4 for b in range(256))
-LO = bytes(b & 15 for b in range(256))
+# MDDELTA[t][a * 16 + b]: change in tile t's Manhattan distance when it
+# slides from cell b into cell a.  Precomputed so the search loop needs
+# one lookup instead of two subtractions per division.
+MDDELTA = tuple(
+    tuple(MD[t][a] - MD[t][b] for a in range(16) for b in range(16))
+    for t in range(16)
+)
 
 
 def load_tables():
@@ -83,14 +86,11 @@ def load_tables():
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "tables.txt"), "r", encoding="utf-8") as fh:
         lines = [line.strip() for line in fh if line.strip()]
-    tables = []
-    for line in lines:
-        packed = lzma.decompress(base64.b85decode(line))
-        table = bytearray(2 * len(packed))
-        table[0::2] = packed.translate(HI)
-        table[1::2] = packed.translate(LO)
-        tables.append(bytes(table))
-    return tables
+    # Tables stay nibble-packed: entry idx is the high nibble of byte
+    # idx // 2 when idx is even and the low nibble when idx is odd.
+    # Keeping them packed avoids expanding 32 MB of tables at startup,
+    # which cost more time than the extra shift in each lookup.
+    return [lzma.decompress(base64.b85decode(line)) for line in lines]
 
 
 TABLES = load_tables()
@@ -118,8 +118,11 @@ def initial_state(board):
                 p = (p % 4) * 4 + p // 4
             idx[gtab[t]] |= p << stab[t]
         idxs.append(idx[0] | idx[1] << 24 | idx[2] << 48)
-        hs.append(manh + 2 * (TABLES[0][idx[0]] + TABLES[1][idx[1]]
-                              + TABLES[2][idx[2]]))
+        resid = 0
+        for gi in range(3):
+            j = idx[gi]
+            resid += (TABLES[gi][j >> 1] >> (((j & 1) ^ 1) << 2)) & 15
+        hs.append(manh + 2 * resid)
     return packed, pos[0], idxs[0], hs[0], idxs[1], hs[1]
 
 
@@ -158,8 +161,11 @@ def solve(board):
             off0 = OFF[g0]
             old0 = (idx0 >> off0) & GMASK[g0]
             new0 = (old0 & ~(15 << s0)) | (blank << s0)
-            nh0 = (h0 + MD[t][blank] - MD[t][nb]
-                   + 2 * (tabs[g0][new0] - tabs[g0][old0]))
+            tab0 = tabs[g0]
+            nh0 = (h0 + MDDELTA[t][blank * 16 + nb]
+                   + 2 * (((tab0[new0 >> 1] >> (((new0 & 1) ^ 1) << 2)) & 15)
+                          - ((tab0[old0 >> 1]
+                              >> (((old0 & 1) ^ 1) << 2)) & 15)))
             # Division 1: the same move on the transposed board.
             g1 = G1[t]
             s1 = S1[t]
@@ -167,8 +173,11 @@ def solve(board):
             old1 = (idx1 >> off1) & GMASK[g1]
             new1 = (old1 & ~(15 << s1)) | (tblank << s1)
             tnb = (nb % 4) * 4 + nb // 4
-            nh1 = (h1 + MD[TT[t]][tblank] - MD[TT[t]][tnb]
-                   + 2 * (tabs[g1][new1] - tabs[g1][old1]))
+            tab1 = tabs[g1]
+            nh1 = (h1 + MDDELTA[TT[t]][tblank * 16 + tnb]
+                   + 2 * (((tab1[new1 >> 1] >> (((new1 & 1) ^ 1) << 2)) & 15)
+                          - ((tab1[old1 >> 1]
+                              >> (((old1 & 1) ^ 1) << 2)) & 15)))
             best[child] = ng
             push(heap, (ng + (nh0 if nh0 > nh1 else nh1), -ng, child, nb,
                         idx0 ^ ((old0 ^ new0) << off0), nh0,
