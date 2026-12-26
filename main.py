@@ -195,6 +195,21 @@ def solve(board):
     raise ValueError("board is not solvable")
 
 
+# Boards in one file are usually distinct, but a repeated board (or the
+# same board in a later file of the same run) should not be searched
+# twice; cache exact answers by the packed board tuple.
+_CACHE = {}
+
+
+def solve_cached(board):
+    key = tuple(board)
+    answer = _CACHE.get(key)
+    if answer is None:
+        answer = solve(board)
+        _CACHE[key] = answer
+    return answer
+
+
 def main():
     in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
@@ -205,14 +220,14 @@ def main():
         # as in the brief's own example.
         nums = list(map(int, sys.stdin.read().split()))
         boards = [nums[i:i + 16] for i in range(0, len(nums), 16)]
-        sys.stdout.write("".join("%d\n" % solve(b) for b in boards))
+        sys.stdout.write("".join("%d\n" % solve_cached(b) for b in boards))
         return
     os.makedirs(out_dir, exist_ok=True)
     for name in names:
         with open(os.path.join(in_dir, name), "r", encoding="utf-8") as fh:
             nums = list(map(int, fh.read().split()))
         boards = [nums[i:i + 16] for i in range(0, len(nums), 16)]
-        answers = [solve(board) for board in boards]
+        answers = [solve_cached(board) for board in boards]
         out_name = name[:-3] + ".out"
         with open(os.path.join(out_dir, out_name), "w",
                   encoding="utf-8") as fh:
