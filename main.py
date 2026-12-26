@@ -38,6 +38,14 @@ for _i in range(16):
     ADJ.append(tuple(_ns))
 ADJ = tuple(ADJ)
 
+# For the search loop: per blank cell, tuples of
+# (neighbour cell, 4 * neighbour cell, transposed neighbour cell),
+# precomputed so the inner loop does no multiplication or transposing.
+MOVES = tuple(
+    tuple((nb, 4 * nb, (nb % 4) * 4 + nb // 4) for nb in ADJ[blank])
+    for blank in range(16)
+)
+
 # MD[t][i]: Manhattan distance from cell i to tile t's home cell.
 MD = tuple(
     tuple(abs(i // 4 - (t - 1) // 4) + abs(i % 4 - (t - 1) % 4)
@@ -141,6 +149,9 @@ def solve(board):
     pop = heapq.heappop
     bget = best.get
     tabs = TABLES
+    moves = MOVES
+    g0tab, s0tab, g1tab, s1tab = G0, S0, G1, S1
+    off, gmask, mddelta, tt = OFF, GMASK, MDDELTA, TT
     while heap:
         _f, negg, packed, blank, idx0, h0, idx1, h1 = pop(heap)
         g = -negg
@@ -150,31 +161,30 @@ def solve(board):
             return g
         ng = g + 1
         tblank = (blank % 4) * 4 + blank // 4
-        for nb in ADJ[blank]:
-            t = (packed >> (4 * nb)) & 15
+        for nb, sh_nb, tnb in moves[blank]:
+            t = (packed >> sh_nb) & 15
             child = packed ^ (t << (4 * blank)) ^ (t << (4 * nb))
             if bget(child, 999) <= ng:
                 continue
             # Division 0: tile t moves from nb into blank.
-            g0 = G0[t]
-            s0 = S0[t]
-            off0 = OFF[g0]
-            old0 = (idx0 >> off0) & GMASK[g0]
+            g0 = g0tab[t]
+            s0 = s0tab[t]
+            off0 = off[g0]
+            old0 = (idx0 >> off0) & gmask[g0]
             new0 = (old0 & ~(15 << s0)) | (blank << s0)
             tab0 = tabs[g0]
-            nh0 = (h0 + MDDELTA[t][blank * 16 + nb]
+            nh0 = (h0 + mddelta[t][blank * 16 + nb]
                    + 2 * (((tab0[new0 >> 1] >> (((new0 & 1) ^ 1) << 2)) & 15)
                           - ((tab0[old0 >> 1]
                               >> (((old0 & 1) ^ 1) << 2)) & 15)))
             # Division 1: the same move on the transposed board.
-            g1 = G1[t]
-            s1 = S1[t]
-            off1 = OFF[g1]
-            old1 = (idx1 >> off1) & GMASK[g1]
+            g1 = g1tab[t]
+            s1 = s1tab[t]
+            off1 = off[g1]
+            old1 = (idx1 >> off1) & gmask[g1]
             new1 = (old1 & ~(15 << s1)) | (tblank << s1)
-            tnb = (nb % 4) * 4 + nb // 4
             tab1 = tabs[g1]
-            nh1 = (h1 + MDDELTA[TT[t]][tblank * 16 + tnb]
+            nh1 = (h1 + mddelta[tt[t]][tblank * 16 + tnb]
                    + 2 * (((tab1[new1 >> 1] >> (((new1 & 1) ^ 1) << 2)) & 15)
                           - ((tab1[old1 >> 1]
                               >> (((old1 & 1) ^ 1) << 2)) & 15)))
